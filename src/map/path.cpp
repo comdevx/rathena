@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <list>
+#include <unordered_map>
 
 #include <common/cbasetypes.hpp>
 #include <common/db.hpp>
@@ -41,8 +43,6 @@ struct path_node {
 
 /// Binary heap of path nodes
 BHEAP_STRUCT_DECL(node_heap, struct path_node*);
-static BHEAP_STRUCT_VAR(node_heap, g_open_set);	// use static heap for all path calculations
-												// it get's initialized in do_init_path, freed in do_final_path.
 
 
 /// Comparator for binary heap of path nodes (minimum cost at top)
@@ -55,6 +55,80 @@ static BHEAP_STRUCT_VAR(node_heap, g_open_set);	// use static heap for all path 
 #define heuristic(x0, y0, x1, y1)	(MOVE_COST * (abs((x1) - (x0)) + abs((y1) - (y0)))) // Manhattan distance
 /// @}
 
+// ============================================================
+// Path result cache
+// ============================================================
+
+/// Cache key: packs (mapid, x0, y0, x1, y1, flag&1, cell_chk) into 64 bits.
+/// Coordinates use 10 bits each (supports maps up to 1023 cells — all RO maps).
+/// mapid uses 11 bits (supports up to 2047 maps per server).
+static inline uint64_t make_path_cache_key(int16 m, int16 x0, int16 y0, int16 x1, int16 y1, int32 flag, cell_chk cell) {
+	return ((uint64_t)(uint16_t)m    << 53)
+	     | ((uint64_t)(uint16_t)x0   << 43)
+	     | ((uint64_t)(uint16_t)y0   << 33)
+	     | ((uint64_t)(uint16_t)x1   << 23)
+	     | ((uint64_t)(uint16_t)y1   << 13)
+	     | ((uint64_t)(flag & 1)     << 12)
+	     | ((uint64_t)(uint8_t)cell);
+}
+
+struct path_cache_entry {
+	walkpath_data wpd;
+	bool result;
+	uint32_t map_version; ///< map_data::cell_version at time of caching
+};
+
+static constexpr size_t PATH_CACHE_CAPACITY = 4096;
+
+/// LRU list: front = most recently used
+static std::list<std::pair<uint64_t, path_cache_entry>> s_cache_lru;
+/// Map for O(1) lookup: key → iterator into s_cache_lru
+static std::unordered_map<uint64_t, std::list<std::pair<uint64_t, path_cache_entry>>::iterator> s_cache_map;
+
+/// Look up cache. On hit, moves entry to front (LRU) and writes result to `out`. Returns true on valid hit.
+static bool path_cache_lookup(uint64_t key, int16 m, path_cache_entry& out) {
+	auto it = s_cache_map.find(key);
+	if (it == s_cache_map.end())
+		return false;
+	// Validate generation counter
+	struct map_data *mapdata = map_getmapdata(m);
+	if (mapdata == nullptr || it->second->second.map_version != mapdata->cell_version) {
+		// Stale entry — remove it
+		s_cache_lru.erase(it->second);
+		s_cache_map.erase(it);
+		return false;
+	}
+	// Move to front (most recently used)
+	s_cache_lru.splice(s_cache_lru.begin(), s_cache_lru, it->second);
+	out = it->second->second;
+	return true;
+}
+
+/// Insert or update a cache entry. Evicts LRU entry when at capacity.
+static void path_cache_insert(uint64_t key, int16 m, const path_cache_entry& entry) {
+	struct map_data *mapdata = map_getmapdata(m);
+	if (mapdata == nullptr)
+		return;
+
+	auto existing = s_cache_map.find(key);
+	if (existing != s_cache_map.end()) {
+		// Update in place and move to front
+		existing->second->second = entry;
+		s_cache_lru.splice(s_cache_lru.begin(), s_cache_lru, existing->second);
+		return;
+	}
+	// Evict LRU if at capacity
+	if (s_cache_lru.size() >= PATH_CACHE_CAPACITY) {
+		auto lru = std::prev(s_cache_lru.end());
+		s_cache_map.erase(lru->first);
+		s_cache_lru.erase(lru);
+	}
+	// Insert new entry at front
+	s_cache_lru.emplace_front(key, entry);
+	s_cache_map.emplace(key, s_cache_lru.begin());
+}
+// ============================================================
+
 // Translates dx,dy into walking direction
 static enum directions walk_choices [3][3] =
 {
@@ -65,11 +139,11 @@ static enum directions walk_choices [3][3] =
 
 
 void do_init_path(){
-	BHEAP_INIT(g_open_set);	// [fwi]: BHEAP_STRUCT_VAR already initialized the heap, this is rudendant & just for code-conformance/readability
 }//
 
 void do_final_path(){
-	BHEAP_CLEAR(g_open_set);
+	s_cache_lru.clear();
+	s_cache_map.clear();
 }//
 
 
@@ -264,7 +338,7 @@ static int32 add_path(struct node_heap *heap, struct path_node *tp, int16 x, int
  * flag: &2 = call path_search_long instead
  * cell: type of obstruction to check for
  *
- * Note: uses global g_open_set, therefore this method can't be called in parallel or recursivly.
+ * Note: uses thread_local heap, safe to call from multiple threads.
  *------------------------------------------*/
 bool path_search(struct walkpath_data *wpd, int16 m, int16 x0, int16 y0, int16 x1, int16 y1, int32 flag, cell_chk cell)
 {
@@ -274,6 +348,19 @@ bool path_search(struct walkpath_data *wpd, int16 m, int16 x0, int16 y0, int16 x
 
 	if (flag&2)
 		return path_search_long(nullptr, m, x0, y0, x1, y1, cell);
+
+	// Cache lookup — only for full A* (not easy-path flag&1, not shoot-path flag&2)
+	uint64_t cache_key = 0;
+	const bool use_cache = !(flag & 1) && !(flag & 2);
+	if (use_cache) {
+		cache_key = make_path_cache_key(m, x0, y0, x1, y1, flag, cell);
+		path_cache_entry cached;
+		if (path_cache_lookup(cache_key, m, cached)) {
+			if (wpd != nullptr && cached.result)
+				*wpd = cached.wpd;
+			return cached.result;
+		}
+	}
 
 	if (wpd == nullptr)
 		wpd = &s_wpd; // use dummy output variable
@@ -327,6 +414,8 @@ bool path_search(struct walkpath_data *wpd, int16 m, int16 x0, int16 y0, int16 x
 		// FIXME: This array is too small to ensure all paths shorter than MAX_WALKPATH
 		// can be found without node collision: calc_index(node1) = calc_index(node2).
 		// Figure out more proper size or another way to keep track of known nodes.
+		thread_local static BHEAP_STRUCT_VAR(node_heap, local_open_set);
+		BHEAP_RESET(local_open_set);
 		struct path_node tp[MAX_WALKPATH * MAX_WALKPATH];
 		struct path_node *current, *it;
 		int32 xs = mapdata->xs - 1;
@@ -337,7 +426,6 @@ bool path_search(struct walkpath_data *wpd, int16 m, int16 x0, int16 y0, int16 x
 		// A* (A-star) pathfinding
 		// We always use A* for finding walkpaths because it is what game client uses.
 		// Easy pathfinding cuts corners of non-walkable cells, but client always walks around it.
-		BHEAP_RESET(g_open_set);
 
 		memset(tp, 0, sizeof(tp));
 
@@ -350,7 +438,7 @@ bool path_search(struct walkpath_data *wpd, int16 m, int16 x0, int16 y0, int16 x
 		tp[i].f_cost = heuristic(x0, y0, x1, y1);
 		tp[i].flag   = SET_OPEN;
 
-		heap_push_node(&g_open_set, &tp[i]); // Put start node to 'open' set
+		heap_push_node(&local_open_set, &tp[i]); // Put start node to 'open' set
 
 		for(;;) {
 			int32 e = 0; // error flag
@@ -365,12 +453,14 @@ bool path_search(struct walkpath_data *wpd, int16 m, int16 x0, int16 y0, int16 x
 
 			int32 g_cost;
 
-			if (BHEAP_LENGTH(g_open_set) == 0) {
+			if (BHEAP_LENGTH(local_open_set) == 0) {
+				if (use_cache)
+					path_cache_insert(cache_key, m, {walkpath_data{}, false, (mapdata ? mapdata->cell_version : 0)});
 				return false;
 			}
 
-			current = BHEAP_PEEK(g_open_set); // Look for the lowest f_cost node in the 'open' set
-			BHEAP_POP2(g_open_set, NODE_MINTOPCMP); // Remove it from 'open' set
+			current = BHEAP_PEEK(local_open_set); // Look for the lowest f_cost node in the 'open' set
+			BHEAP_POP2(local_open_set, NODE_MINTOPCMP); // Remove it from 'open' set
 
 			x      = current->x;
 			y      = current->y;
@@ -390,30 +480,35 @@ bool path_search(struct walkpath_data *wpd, int16 m, int16 x0, int16 y0, int16 x
 #define chk_dir(d) ((allowed_dirs & (d)) == (d))
 			// Process neighbors of current node
 			if (chk_dir(PATH_DIR_SOUTH|PATH_DIR_EAST) && !map_getcellp(mapdata, x+1, y-1, cell))
-				e += add_path(&g_open_set, tp, x+1, y-1, g_cost + MOVE_DIAGONAL_COST, current, heuristic(x+1, y-1, x1, y1)); // (x+1, y-1) 5
+				e += add_path(&local_open_set, tp, x+1, y-1, g_cost + MOVE_DIAGONAL_COST, current, heuristic(x+1, y-1, x1, y1)); // (x+1, y-1) 5
 			if (chk_dir(PATH_DIR_EAST))
-				e += add_path(&g_open_set, tp, x+1, y, g_cost + MOVE_COST, current, heuristic(x+1, y, x1, y1)); // (x+1, y) 6
+				e += add_path(&local_open_set, tp, x+1, y, g_cost + MOVE_COST, current, heuristic(x+1, y, x1, y1)); // (x+1, y) 6
 			if (chk_dir(PATH_DIR_NORTH|PATH_DIR_EAST) && !map_getcellp(mapdata, x+1, y+1, cell))
-				e += add_path(&g_open_set, tp, x+1, y+1, g_cost + MOVE_DIAGONAL_COST, current, heuristic(x+1, y+1, x1, y1)); // (x+1, y+1) 7
+				e += add_path(&local_open_set, tp, x+1, y+1, g_cost + MOVE_DIAGONAL_COST, current, heuristic(x+1, y+1, x1, y1)); // (x+1, y+1) 7
 			if (chk_dir(PATH_DIR_NORTH))
-				e += add_path(&g_open_set, tp, x, y+1, g_cost + MOVE_COST, current, heuristic(x, y+1, x1, y1)); // (x, y+1) 0
+				e += add_path(&local_open_set, tp, x, y+1, g_cost + MOVE_COST, current, heuristic(x, y+1, x1, y1)); // (x, y+1) 0
 			if (chk_dir(PATH_DIR_NORTH|PATH_DIR_WEST) && !map_getcellp(mapdata, x-1, y+1, cell))
-				e += add_path(&g_open_set, tp, x-1, y+1, g_cost + MOVE_DIAGONAL_COST, current, heuristic(x-1, y+1, x1, y1)); // (x-1, y+1) 1
+				e += add_path(&local_open_set, tp, x-1, y+1, g_cost + MOVE_DIAGONAL_COST, current, heuristic(x-1, y+1, x1, y1)); // (x-1, y+1) 1
 			if (chk_dir(PATH_DIR_WEST))
-				e += add_path(&g_open_set, tp, x-1, y, g_cost + MOVE_COST, current, heuristic(x-1, y, x1, y1)); // (x-1, y) 2
+				e += add_path(&local_open_set, tp, x-1, y, g_cost + MOVE_COST, current, heuristic(x-1, y, x1, y1)); // (x-1, y) 2
 			if (chk_dir(PATH_DIR_SOUTH|PATH_DIR_WEST) && !map_getcellp(mapdata, x-1, y-1, cell))
-				e += add_path(&g_open_set, tp, x-1, y-1, g_cost + MOVE_DIAGONAL_COST, current, heuristic(x-1, y-1, x1, y1)); // (x-1, y-1) 3
+				e += add_path(&local_open_set, tp, x-1, y-1, g_cost + MOVE_DIAGONAL_COST, current, heuristic(x-1, y-1, x1, y1)); // (x-1, y-1) 3
 			if (chk_dir(PATH_DIR_SOUTH))
-				e += add_path(&g_open_set, tp, x, y-1, g_cost + MOVE_COST, current, heuristic(x, y-1, x1, y1)); // (x, y-1) 4
+				e += add_path(&local_open_set, tp, x, y-1, g_cost + MOVE_COST, current, heuristic(x, y-1, x1, y1)); // (x, y-1) 4
 #undef chk_dir
 			if (e) {
+				if (use_cache)
+					path_cache_insert(cache_key, m, {walkpath_data{}, false, (mapdata ? mapdata->cell_version : 0)});
 				return false;
 			}
 		}
 
 		for (it = current; it->parent != nullptr; it = it->parent, len++);
-		if (len > sizeof(wpd->path))
+		if (len > sizeof(wpd->path)) {
+			if (use_cache)
+				path_cache_insert(cache_key, m, {walkpath_data{}, false, (mapdata ? mapdata->cell_version : 0)});
 			return false;
+		}
 
 		// Recreate path
 		wpd->path_len = len;
@@ -425,6 +520,8 @@ bool path_search(struct walkpath_data *wpd, int16 m, int16 x0, int16 y0, int16 x
 			wpd->path[j] = walk_choices[-dy + 1][dx + 1];
 		}
 
+		if (use_cache)
+			path_cache_insert(cache_key, m, {*wpd, true, (mapdata ? mapdata->cell_version : 0)});
 		return true;
 	} // A* end
 

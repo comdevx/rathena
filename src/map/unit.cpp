@@ -161,10 +161,19 @@ bool unit_update_chase(block_list& bl, t_tick tick, bool fullcheck) {
 	}
 	// Update chase path
 	else if (fullcheck && ud->walkpath.path_pos > 0 && DIFF_TICK(ud->canmove_tick, tick) <= 0) {
-		// We call this only when we know there is no walk delay to prevent it pre-planning a chase
-		// If the call here fails, the unit should continue its current path
-		if(unit_walktobl(&bl, tbl, ud->chaserange, ud->state.walk_easy | (ud->state.attack_continue ? 2 : 0)))
-			return true;
+		// Skip recalculation if target has moved 2 or fewer cells since last path calculation.
+		// Teleports (Fly Wing, etc.) always exceed this threshold and trigger recalculation immediately.
+		int16 tdx = tbl->x - ud->chase_last_target_x;
+		int16 tdy = tbl->y - ud->chase_last_target_y;
+		if (std::abs(tdx) > 2 || std::abs(tdy) > 2) {
+			// We call this only when we know there is no walk delay to prevent it pre-planning a chase
+			// If the call here fails, the unit should continue its current path
+			if(unit_walktobl(&bl, tbl, ud->chaserange, ud->state.walk_easy | (ud->state.attack_continue ? 2 : 0))) {
+				ud->chase_last_target_x = tbl->x;
+				ud->chase_last_target_y = tbl->y;
+				return true;
+			}
+		}
 	}
 
 	return false;
@@ -977,6 +986,8 @@ int32 unit_walktobl(block_list *bl, block_list *tbl, int32 range, unsigned char 
 
 	ud->state.walk_easy = flag&1;
 	ud->target_to = tbl->id;
+	ud->chase_last_target_x = 0;
+	ud->chase_last_target_y = 0;
 	ud->chaserange = range; // Note that if flag&2, this SHOULD be attack-range
 	ud->state.attack_continue = flag&2?1:0; // Chase to attack.
 	unit_stop_attack(bl); //Sets target to 0

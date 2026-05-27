@@ -27,6 +27,8 @@ struct unit_data {
 	struct skill_unit_group_tickset skillunittick[MAX_SKILLUNITGROUPTICKSET];
 	int16 attacktarget_lv;
 	int16 to_x, to_y;
+	int16 chase_last_target_x; ///< Target X at last successful chase recalculation
+	int16 chase_last_target_y; ///< Target Y at last successful chase recalculation
 	uint8 sx, sy; // Subtile position (0-15, with 8 being center of cell)
 	int16 skillx, skilly;
 	uint16 skill_id, skill_lv;

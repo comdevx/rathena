@@ -759,6 +759,7 @@ public:
 
 	int32 pvp_timer;
 	int16 pvp_point;
+	int32 criminal_timer; ///< Timer ID for criminal status expiry (INVALID_TIMER = none)
 	uint16 pvp_rank, pvp_lastusers;
 	uint16 pvp_won, pvp_lost;
 
@@ -1544,6 +1545,9 @@ int32 pc_sub_skillatk_bonus(map_session_data *sd, uint16 skill_id);
 int32 pc_skillheal_bonus(map_session_data *sd, uint16 skill_id);
 int32 pc_skillheal2_bonus(map_session_data *sd, uint16 skill_id);
 
+void pc_set_criminal(map_session_data *sd);
+void pc_clear_criminal(map_session_data *sd);
+TIMER_FUNC(pc_criminal_timer);
 void pc_damage(map_session_data *sd,block_list *src,uint32 hp, uint32 sp, uint32 ap);
 int32 pc_dead(map_session_data *sd,block_list *src);
 void pc_revive(map_session_data *sd,uint32 hp, uint32 sp, uint32 ap = 0);

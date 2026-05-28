@@ -3407,6 +3407,8 @@ void map_setcell(int16 m, int16 x, int16 y, cell_t cell, bool flag)
 	if( m < 0 || x < 0 || x >= mapdata->xs || y < 0 || y >= mapdata->ys )
 		return;
 
+	mapdata->cell_version++;
+
 	j = x + y*mapdata->xs;
 
 	switch( cell ) {

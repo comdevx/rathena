@@ -8012,6 +8012,10 @@ int32 battle_check_target( const block_list* src, const block_list* target, int3
 				state |= BCT_ENEMY; // Everything can kill it
 				strip_enemy = 0;
 			}
+			if( battle_config.criminal_system && sd->status.karma > 0 ) {
+				state |= BCT_ENEMY; // Criminal is enemy to everyone
+				strip_enemy = 0;    // Party/guild do not protect criminals
+			}
 			break;
 		}
 		case BL_MOB:
@@ -8194,6 +8198,9 @@ int32 battle_check_target( const block_list* src, const block_list* target, int3
 			if(s_guild && t_guild && (s_guild == t_guild || (!(flag&BCT_SAMEGUILD) && guild_isallied(s_guild, t_guild))))
 				state |= BCT_GUILD;
 		}
+		// Criminal system: allow all PC-to-PC attacks globally
+		if( battle_config.criminal_system && s_bl->type == BL_PC && t_bl->type == BL_PC )
+			state |= BCT_ENEMY;
 	} //end non pvp/gvg chk rivality
 
 	if( !state ) //If not an enemy, nor a guild, nor party, nor yourself, it's neutral.
@@ -8527,6 +8534,9 @@ static const struct _battle_data {
 	{ "pk_mode",                            &battle_config.pk_mode,                         0,      0,      2,              },
 	{ "pk_mode_mes",                        &battle_config.pk_mode_mes,                     1,      0,      1,              },
 	{ "pk_level_range",                     &battle_config.pk_level_range,                  0,      0,      INT_MAX,        },
+	{ "criminal_system",                    &battle_config.criminal_system,                 0,      0,      1,              },
+	{ "criminal_timeout",                   &battle_config.criminal_timeout,                300,    0,      INT_MAX,        },
+	{ "criminal_drop_count",                &battle_config.criminal_drop_count,             3,      0,      100,            },
 	{ "manner_system",                      &battle_config.manner_system,                   0xFFF,  0,      0xFFF,          },
 	{ "pet_equip_required",                 &battle_config.pet_equip_required,              0,      0,      1,              },
 	{ "pet_unequip_destroy",                &battle_config.pet_unequip_destroy,             1,      0,      1,              },

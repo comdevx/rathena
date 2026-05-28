@@ -385,6 +385,9 @@ struct Battle_Config
 	int32 pk_mode;
 	int32 pk_mode_mes;
 	int32 pk_level_range;
+	int32 criminal_system;
+	int32 criminal_timeout;
+	int32 criminal_drop_count;
 
 	int32 manner_system; // end additions [Valaris]
 	int32 show_mob_info;

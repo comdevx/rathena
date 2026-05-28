@@ -832,6 +832,7 @@ struct map_data {
 	int32 users;
 	int32 users_pvp;
 	int32 iwall_num; // Total of invisible walls in this map
+	uint32_t cell_version; ///< Incremented each time map_setcell modifies a cell
 
 	struct point save;
 	std::vector<s_drop_list> drop_list;

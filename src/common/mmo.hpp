@@ -576,6 +576,7 @@ struct mmo_charstatus {
 	uint32 option;
 	int16 manner; // Defines how many minutes a char will be muted, each negative point is equivalent to a minute.
 	unsigned char karma;
+	time_t criminal_until; // UNIX timestamp when criminal status expires (0 = none)
 	int16 hair,hair_color,clothes_color,body;
 	int32 party_id,guild_id,pet_id,hom_id,mer_id,ele_id,clan_id;
 	int32 fame;

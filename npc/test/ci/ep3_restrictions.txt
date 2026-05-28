@@ -1,0 +1,26 @@
+// EP3 Content Restriction Tests
+// Verifies that EP4+ features remain disabled and EP3-era content boundaries
+// are respected. These tests will fail with errormes if any restriction is lifted.
+-	script	ep3_restrictions#ci	-1,{
+OnInit:
+	// --- Feature flag checks ---
+	// EP4+ features must be off in EP3. getbattleflag returns 0 for "off".
+
+	AssertEquals(0, getbattleflag("feature.banking"), "feature.banking must be off for EP3");
+	AssertEquals(0, getbattleflag("feature.buying_store"), "feature.buying_store must be off for EP3");
+	AssertEquals(0, getbattleflag("feature.achievement"), "feature.achievement must be off for EP3");
+	AssertEquals(0, getbattleflag("feature.attendance"), "feature.attendance must be off for EP3");
+
+	// --- NPC existence checks ---
+	// The Crusader job-change NPC (prt_church) must not be loaded until EP4+.
+	// npc/jobs/2-2/crusader.txt is commented out in npc/scripts_jobs.conf.
+	// getnpcid returns 0 when the named NPC does not exist.
+	AssertEquals(0, getnpcid(0, "Crusader"), "Crusader job-change NPC must not be loaded in EP3");
+
+	// --- Map availability checks ---
+	// Juno / Yuno maps are EP4 content and must remain commented out.
+	// mapname2id returns -1 when the map is not loaded on this map-server.
+	AssertEquals(-1, mapname2id("yuno"), "Map 'yuno' must not be loaded in EP3");
+
+	end;
+}

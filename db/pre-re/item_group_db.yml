@@ -140,18 +140,19 @@ Body:
           - Index: 27
             Item: Nile_Rose_
             Rate: 10
-          - Index: 28
-            Item: Vesper_Core01
-            Rate: 2
-          - Index: 29
-            Item: Vesper_Core02
-            Rate: 2
-          - Index: 30
-            Item: Vesper_Core03
-            Rate: 2
-          - Index: 31
-            Item: Vesper_Core04
-            Rate: 2
+          # EP4+ Juperos: uncomment when opening Episode 4
+          #- Index: 28
+          #  Item: Vesper_Core01
+          #  Rate: 2
+          #- Index: 29
+          #  Item: Vesper_Core02
+          #  Rate: 2
+          #- Index: 30
+          #  Item: Vesper_Core03
+          #  Rate: 2
+          #- Index: 31
+          #  Item: Vesper_Core04
+          #  Rate: 2
           - Index: 32
             Item: Thimble_Of_Archer_
             Rate: 1

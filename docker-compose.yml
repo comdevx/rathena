@@ -1,0 +1,31 @@
+services:
+  db:
+    image: mysql:8.0
+    container_name: rathena-db
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: ragnarok
+      MYSQL_USER: ragnarok
+      MYSQL_PASSWORD: ragnarok
+    ports:
+      - "3306:3306"
+    volumes:
+      - rathena-db-data:/var/lib/mysql
+      - ./sql-files/main.sql:/docker-entrypoint-initdb.d/01-main.sql:ro
+      - ./sql-files/logs.sql:/docker-entrypoint-initdb.d/02-logs.sql:ro
+      - ./sql-files/web.sql:/docker-entrypoint-initdb.d/03-web.sql:ro
+      - ./sql-files/upgrades/criminal_system.sql:/docker-entrypoint-initdb.d/04-criminal_system.sql:ro
+    command: >
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --innodb-buffer-pool-size=256M
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "ragnarok", "-pragnarok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  rathena-db-data:

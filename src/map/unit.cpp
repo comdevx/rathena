@@ -3944,6 +3944,11 @@ int32 unit_free(block_list *bl, clr_type clrtype)
 
 			pc_delinvincibletimer(sd);
 
+			if( sd->criminal_timer != INVALID_TIMER ){
+				delete_timer( sd->criminal_timer, pc_criminal_timer );
+				sd->criminal_timer = INVALID_TIMER;
+			}
+
 			pc_delautobonus(*sd, sd->autobonus, false);
 			pc_delautobonus(*sd, sd->autobonus2, false);
 			pc_delautobonus(*sd, sd->autobonus3, false);

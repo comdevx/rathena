@@ -767,6 +767,9 @@ int32 pc_get_group_level( const map_session_data* sd ) {
 	return sd->group->level;
 }
 
+// Forward declaration for criminal system timer
+TIMER_FUNC(pc_criminal_timer);
+
 /**
  * Remove a player from queue after timeout
  * @param tid: Timer ID
@@ -2127,6 +2130,18 @@ bool pc_authok(map_session_data *sd, uint32 login_id2, time_t expiration_time, i
 	sd->respawn_tid = INVALID_TIMER;
 	sd->tid_queue_active = INVALID_TIMER;
 	sd->macro_detect.timer = INVALID_TIMER;
+	sd->criminal_timer = INVALID_TIMER;
+	if (sd->status.karma > 0 && sd->status.criminal_until > 0) {
+		time_t now = time(nullptr);
+		if (now >= sd->status.criminal_until) {
+			sd->status.karma = 0;
+			sd->status.criminal_until = 0;
+		} else {
+			t_tick remaining_ms = (t_tick)(sd->status.criminal_until - now) * 1000;
+			sd->criminal_timer = add_timer(gettick() + remaining_ms,
+			                               pc_criminal_timer, sd->id, 0);
+		}
+	}
 
 	sd->skill_keep_using.tid = INVALID_TIMER;
 	sd->skill_keep_using.skill_id = 0;
@@ -9676,6 +9691,57 @@ static TIMER_FUNC(pc_respawn_timer){
 	return 0;
 }
 
+/// Drop random items from criminal player's inventory on death
+static void pc_criminal_drop_items(map_session_data* sd) {
+	int32 count = battle_config.criminal_drop_count;
+	if (count <= 0) return;
+
+	std::vector<int32> slots;
+	for (int32 i = 0; i < MAX_INVENTORY; i++) {
+		if (sd->inventory.u.items_inventory[i].nameid > 0 &&
+		    pc_candrop(sd, &sd->inventory.u.items_inventory[i]))
+			slots.push_back(i);
+	}
+	if (slots.empty()) return;
+
+	rnd_vector_order(slots);
+	count = std::min(count, (int32)slots.size());
+	for (int32 i = 0; i < count; i++) {
+		pc_dropitem(sd, slots[i], 1);
+	}
+}
+
+void pc_set_criminal(map_session_data* sd) {
+	if (!sd || !battle_config.criminal_system) return;
+	sd->status.karma = 1;
+	sd->status.criminal_until = time(nullptr) + battle_config.criminal_timeout;
+	if (sd->criminal_timer != INVALID_TIMER)
+		delete_timer(sd->criminal_timer, pc_criminal_timer);
+	sd->criminal_timer = add_timer(gettick() + (t_tick)battle_config.criminal_timeout * 1000,
+	                               pc_criminal_timer, sd->id, 0);
+	clif_spawn(sd); // re-broadcast unit data so nearby players see isPKModeON=1 immediately
+}
+
+void pc_clear_criminal(map_session_data* sd) {
+	if (!sd) return;
+	sd->status.karma = 0;
+	sd->status.criminal_until = 0;
+	if (sd->criminal_timer != INVALID_TIMER) {
+		delete_timer(sd->criminal_timer, pc_criminal_timer);
+		sd->criminal_timer = INVALID_TIMER;
+	}
+	clif_spawn(sd); // re-broadcast so nearby players see isPKModeON=0
+}
+
+TIMER_FUNC(pc_criminal_timer) {
+	map_session_data* sd = map_id2sd(id);
+	if (sd) {
+		sd->criminal_timer = INVALID_TIMER;
+		pc_clear_criminal(sd);
+	}
+	return 0;
+}
+
 /*==========================================
  * Invoked when a player has received damage
  *------------------------------------------*/
@@ -9705,6 +9771,14 @@ void pc_damage(map_session_data *sd,block_list *src,uint32 hp, uint32 sp, uint32
 
 	if(battle_config.prevent_logout_trigger&PLT_DAMAGE)
 		sd->canlog_tick = gettick();
+
+	// Criminal system: mark attacker as criminal when PC hits PC
+	if (battle_config.criminal_system && src && src->type == BL_PC && src != static_cast<block_list*>(sd)) {
+		map_session_data* asrc = static_cast<map_session_data*>(src);
+		// Only mark criminal if the target is innocent (not already a criminal)
+		if (sd->status.karma == 0)
+			pc_set_criminal(asrc);
+	}
 }
 
 TIMER_FUNC(pc_close_npc_timer){
@@ -9948,7 +10022,16 @@ int32 pc_dead(map_session_data *sd,block_list *src)
 		pc_setparam(ssd, SP_KILLEDRID, sd->id);
 		npc_script_event( *ssd, NPCE_KILLPC );
 
-		if (battle_config.pk_mode&2) {
+		if (battle_config.criminal_system) {
+			if (sd->status.karma > 0) {
+				// Killed a criminal: drop random items, killer gets no penalty
+				pc_criminal_drop_items(sd);
+				pc_clear_criminal(sd); // remove criminal status on death
+			} else {
+				// Killed an innocent: killer becomes criminal
+				pc_set_criminal(ssd);
+			}
+		} else if (battle_config.pk_mode&2) {
 			ssd->status.manner -= 5;
 			if(ssd->status.manner < 0)
 				sc_start(sd,src,SC_NOCHAT,100,0,0);

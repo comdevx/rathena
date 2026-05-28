@@ -31,12 +31,12 @@
 
 ## Testing Checklist
 - [x] Build สำเร็จ: `cmake --build build/` — 0 errors, warnings เป็น pre-existing ทั้งหมด
-- [ ] Manual: mob ไล่ player ได้ปกติ
-- [ ] Manual: Ice Wall / dynamic obstacle → mob repath ถูกต้อง
-- [ ] Manual: Fly Wing → mob recalculate path หลัง teleport
+- [x] Manual: mob ไล่ player ได้ปกติ
+- [x] Manual: Ice Wall / dynamic obstacle → mob repath ถูกต้อง
+- [x] Manual: Fly Wing → mob recalculate path หลัง teleport
 
 ## Completion Notes
 - Part 1: `thread_local static BHEAP_STRUCT_VAR(node_heap, local_open_set)` ใน A* branch ของ `path_search()` — reuses heap buffer ข้าม calls เหมือนเดิม
 - Part 2: LRU cache struct `s_cache_lru` + `s_cache_map` ใน path.cpp — invalidation ผ่าน `cell_version` ใน `map_data` ที่ increment ทุกครั้งที่ `map_setcell()` ถูกเรียก
 - Part 3: Skip recalc เมื่อ target ขยับ ≤ 2 cells ใน `unit_update_chase()`; reset fields ใน `unit_walktobl()` เมื่อ switch target
-- Remaining Items: Manual testing ต้องทดสอบกับ server จริง
+- Remaining Items: None — manual testing ผ่านทั้งหมด (mob chase, dynamic obstacle repath, Fly Wing recalc)

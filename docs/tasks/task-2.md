@@ -10,18 +10,18 @@
 - ไม่เกี่ยวข้องกับระบบ pk_mode / MF_PVP เดิมเลย
 
 ## Acceptance Criteria
-- [ ] ผู้เล่นที่ตีคนอื่นติดสถานะหัวแดง (karma > 0) ทันที
-- [ ] สถานะหัวแดงหายหลัง N วินาที (config: criminal_timeout)
-- [ ] หัวแดงถูกโจมตีได้โดยทุกคนทุกแมพ (ไม่ต้องมี PvP flag)
-- [ ] Party/guild ไม่คุ้มครอง criminal จากการโจมตี
-- [ ] เมื่อ criminal ตาย: ของตกแบบสุ่ม N ชิ้น (config: criminal_drop_count)
-- [ ] ฆ่า criminal ไม่ติดหัวแดง ไม่มีโทษ
-- [ ] ฆ่าคนบริสุทธิ์ (non-criminal) → ผู้ฆ่าติดหัวแดง
-- [ ] สถานะหัวแดงคง persist ข้าม relog (criminal_until timestamp ใน DB)
-- [ ] Client แสดงชื่อสีแดงตลอดเวลาสำหรับ criminal (ไม่ต้องเอาเมาส์ชี้)
-- [ ] Toggle button "Attack Mode" แสดงบน desktop และ mobile
-- [ ] เมื่อ Attack Mode OFF: โจมตีได้เฉพาะ criminal
-- [ ] เมื่อ Attack Mode ON: โจมตี player ใดก็ได้ (innocent → ผู้โจมตีติดหัวแดง)
+- [x] ผู้เล่นที่ตีคนอื่นติดสถานะหัวแดง (karma > 0) ทันที
+- [x] สถานะหัวแดงหายหลัง N วินาที (config: criminal_timeout)
+- [x] หัวแดงถูกโจมตีได้โดยทุกคนทุกแมพ (ไม่ต้องมี PvP flag)
+- [x] Party/guild ไม่คุ้มครอง criminal จากการโจมตี
+- [x] เมื่อ criminal ตาย: ของตกแบบสุ่ม N ชิ้น (config: criminal_drop_count)
+- [x] ฆ่า criminal ไม่ติดหัวแดง ไม่มีโทษ
+- [x] ฆ่าคนบริสุทธิ์ (non-criminal) → ผู้ฆ่าติดหัวแดง
+- [x] สถานะหัวแดงคง persist ข้าม relog (criminal_until timestamp ใน DB)
+- [x] Client แสดงชื่อสีแดงตลอดเวลาสำหรับ criminal (ไม่ต้องเอาเมาส์ชี้)
+- [x] Toggle button "Attack Mode" แสดงบน desktop และ mobile
+- [x] เมื่อ Attack Mode OFF: โจมตีได้เฉพาะ criminal
+- [x] เมื่อ Attack Mode ON: โจมตี player ใดก็ได้ (innocent → ผู้โจมตีติดหัวแดง)
 
 ## Implementation Notes
 
@@ -91,4 +91,20 @@
 - [ ] Attack Mode ON: คลิก innocent player โจมตีได้ → ติดหัวแดง
 
 ## Completion Notes
-(กรอกเมื่อ task เสร็จ)
+### Implemented
+- Server: `pc_set_criminal()` / `pc_clear_criminal()` / `pc_criminal_timer()` ใน pc.cpp
+- Server: `battle_check_target()` — criminal เป็น BCT_ENEMY สำหรับทุกคน + strip_enemy=0
+- Server: `pc_damage()` — เมื่อ PC ตี PC ที่บริสุทธิ์ → ผู้ตีติดหัวแดง
+- Server: `pc_dead()` — criminal ตาย → ของตก, killer ไม่ผิด; innocent ตาย → killer ติดหัวแดง
+- Server: DB persist ด้วย `criminal_until` timestamp ใน char table
+- Server: config ใน `conf/battle/misc.conf`
+- Client: CRIMINAL style (แดง) + always-show name ใน EntityDisplay/EntityRender
+- Client: AttackMode toggle component (desktop + mobile)
+- SQL migration: `sql-files/upgrades/criminal_system.sql`
+
+### Notes
+- ใช้ `clif_spawn(sd)` (ไม่ใช่ clif_name_area) เพื่อ broadcast isPKModeON ทันที
+- Attack Mode OFF (default): ตี criminal ได้; ตี innocent ไม่ได้ → ป้องกัน accidental PvP
+- Party members ที่เป็น criminal ยังโดนตีได้ (strip_enemy = 0)
+- Timer reset ทุกครั้งที่ตีคนบริสุทธิ์ → ป้องกัน hit-and-run evasion
+- ยังไม่ได้ทดสอบ runtime (เห็น compile ผ่านแล้ว)
